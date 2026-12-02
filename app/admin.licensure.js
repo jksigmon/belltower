@@ -1,6 +1,6 @@
 import { supabase } from './admin.supabase.js?v=2';
 import { initPage } from './admin.auth.js?v=2';
-import { debounce, esc, showToast, fetchAllRows, loadCeuRenewalRequirements, ceuTargetProfile, CEU_CATEGORY_LABELS, CEU_TOTAL_TARGET } from './admin.shared.js?v=4';
+import { debounce, esc, showToast, fetchAllRows, loadCeuRenewalRequirements, ceuTargetProfile, defaultRenewalGroup, ceuProgressTotalHtml, ceuProgressRowsHtml, CEU_CATEGORY_LABELS, CEU_TOTAL_TARGET } from './admin.shared.js?v=6';
 
 /* ─────────────────────────────────────────────────────
    STATE
@@ -25,6 +25,8 @@ const AUDIT_PAGE_SIZE = 50;
 let auditPage = 0;  // zero-based
 
 let allCeus               = [];   // cached for CEUs tab export
+let selectedCeuIds        = new Set();  // CEUs tab bulk-verify selection
+let supervisorByEmployee  = {};   // employee id -> supervisor's employee id (active or not)
 let editingCeuId          = null;
 let ceuReturnLicenseId    = null; // license id to reopen the license drawer for after the CEU drawer closes
 let lockedCeuEmployeeId   = null;
@@ -46,11 +48,18 @@ let fpAuditTo   = null;
    ceu_renewal_requirements via admin.shared.js so a rule
    correction doesn't need a redeploy)
 ───────────────────────────────────────────────────── */
+const CEU_VERIFY_BATCH_SIZE = 100;  // ids per update, keeps the request URL a safe length
 let ceuRequirements = [];  // ceu_renewal_requirements rows, loaded in init()
 
 const EDIT_ICON_SVG  = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>`;
 const TRASH_ICON_SVG = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>`;
 const FILE_ICON_SVG  = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`;
+
+// The renewal group only applies to teaching licenses.
+function toggleRenewalGroupField() {
+  const isTeaching = document.getElementById('licCategory').value === 'teaching';
+  document.getElementById('licRenewalGroupField').style.display = isTeaching ? '' : 'none';
+}
 
 function suggestedCeuCategory(lic) {
   const profile = ceuTargetProfile(lic, ceuRequirements);
@@ -76,6 +85,7 @@ async function init() {
 
   ceuRequirements = await loadCeuRenewalRequirements();
   await Promise.all([loadCampuses(), loadEmployees()]);
+  populateCeuScopeFilter();
   populateCampusSelects();
   populateStaffSelect();
   wireEvents();
@@ -108,15 +118,17 @@ async function loadCampuses() {
 async function loadEmployees() {
   const { data } = await fetchAllRows(() => supabase
     .from('employees')
-    .select('id, first_name, last_name, active')
+    .select('id, first_name, last_name, active, supervisor_id')
     .eq('school_id', currentProfile.school_id)
     .order('last_name'));
 
   employeeLookup = {};
   allEmployeeLookup = {};
+  supervisorByEmployee = {};
   (data || []).forEach(e => {
     const name = `${e.last_name}, ${e.first_name}`;
     allEmployeeLookup[e.id] = name;
+    supervisorByEmployee[e.id] = e.supervisor_id;
     if (e.active) employeeLookup[e.id] = name;
   });
 }
@@ -418,7 +430,7 @@ async function loadLicenses() {
       .select(`
         id, employee_id, campus_id,
         license_number, state, license_type, license_class, category,
-        license_area, grade_authorization,
+        license_area, grade_authorization, renewal_group,
         issue_date, expiration_date,
         status, is_provisional, provisional_type,
         renewal_status, verified, alert_muted,
@@ -777,6 +789,8 @@ function openEditModal(id) {
   document.getElementById('licCategory').value       = lic.category ?? 'teaching';
   document.getElementById('licArea').value           = lic.license_area ?? '';
   document.getElementById('licGrade').value          = lic.grade_authorization ?? '';
+  document.getElementById('licRenewalGroup').value   = lic.renewal_group ?? '';
+  toggleRenewalGroupField();
   document.getElementById('licStatus').value         = lic.status ?? 'active';
   document.getElementById('licRenewalStatus').value  = lic.renewal_status ?? 'not_started';
   document.getElementById('licProvisional').checked  = lic.is_provisional ?? false;
@@ -814,6 +828,8 @@ function resetForm() {
   document.getElementById('licType').value          = '';
   document.getElementById('licCategory').value      = 'teaching';
   document.getElementById('licGrade').value         = '';
+  document.getElementById('licRenewalGroup').value  = '';
+  toggleRenewalGroupField();
   document.getElementById('licStatus').value        = 'active';
   document.getElementById('licRenewalStatus').value = 'not_started';
   document.getElementById('licProvisional').checked = false;
@@ -874,6 +890,9 @@ async function saveLicense() {
     category:            document.getElementById('licCategory').value,
     license_area:        document.getElementById('licArea').value.trim() || null,
     grade_authorization: document.getElementById('licGrade').value || null,
+    renewal_group:       document.getElementById('licCategory').value === 'teaching'
+                           ? document.getElementById('licRenewalGroup').value || null
+                           : null,
     issue_date:          document.getElementById('licIssueDate').value || null,
     expiration_date:     expDate,
     status:              document.getElementById('licStatus').value,
@@ -1094,26 +1113,45 @@ async function renderFileSection(files) {
 /* ─────────────────────────────────────────────────────
    CEUs — TAB (all staff, cross-license)
 ───────────────────────────────────────────────────── */
+// Only someone with direct reports gets the My staff option, and it starts
+// selected for them since that's the queue they sign off on.
+function populateCeuScopeFilter() {
+  const select = document.getElementById('ceuScopeFilter');
+  if (!select) return;
+  const hasReports = Object.values(supervisorByEmployee).includes(currentProfile.employee_id);
+  select.hidden = !hasReports;
+  select.value  = hasReports ? 'mine' : '';
+}
+
+// Falls back to the full lookup so a departed staff member's pending entry
+// still shows a name in their supervisor's queue.
+function ceuStaffName(employeeId) {
+  return employeeLookup[employeeId] ?? allEmployeeLookup[employeeId] ?? 'Unknown staff';
+}
+
 async function loadCeus() {
   const search         = document.getElementById('ceuSearch')?.value.trim().toLowerCase() ?? '';
   const category        = document.getElementById('ceuCategoryFilter')?.value ?? '';
   const verifiedFilter  = document.getElementById('ceuVerifiedFilter')?.value ?? '';
+  const myStaffOnly     = document.getElementById('ceuScopeFilter')?.value === 'mine';
 
-  let query = supabase
-    .from('staff_license_ceus')
-    .select(`
-      id, license_id, employee_id, category, title, provider, source_type,
-      hours, ceu_amount, completed_date, verified, file_path, file_name, notes,
-      staff_licenses ( license_type, license_area )
-    `)
-    .eq('school_id', currentProfile.school_id)
-    .order('completed_date', { ascending: false });
+  const { data, error } = await fetchAllRows(() => {
+    let query = supabase
+      .from('staff_license_ceus')
+      .select(`
+        id, license_id, employee_id, category, title, provider, source_type,
+        hours, ceu_amount, completed_date, verified, file_path, file_name, notes,
+        staff_licenses ( license_type, license_area )
+      `)
+      .eq('school_id', currentProfile.school_id)
+      .order('completed_date', { ascending: false })
+      .order('id');
 
-  if (category) query = query.eq('category', category);
-  if (verifiedFilter === 'verified')   query = query.eq('verified', true);
-  if (verifiedFilter === 'unverified') query = query.eq('verified', false);
-
-  const { data, error } = await query;
+    if (category) query = query.eq('category', category);
+    if (verifiedFilter === 'verified')   query = query.eq('verified', true);
+    if (verifiedFilter === 'unverified') query = query.eq('verified', false);
+    return query;
+  });
   if (error) {
     const container = document.getElementById('ceuTableBody');
     if (container) container.innerHTML = `<div class="lic-empty" style="color:#dc2626;">Failed to load CEU records. Please try again.</div>`;
@@ -1122,9 +1160,12 @@ async function loadCeus() {
   }
 
   let rows = data || [];
+  if (myStaffOnly) {
+    rows = rows.filter(r => supervisorByEmployee[r.employee_id] === currentProfile.employee_id);
+  }
   if (search) {
     rows = rows.filter(r => {
-      const name = (employeeLookup[r.employee_id] ?? '').toLowerCase();
+      const name = ceuStaffName(r.employee_id).toLowerCase();
       return name.includes(search)
         || (r.title ?? '').toLowerCase().includes(search)
         || (r.provider ?? '').toLowerCase().includes(search);
@@ -1138,6 +1179,10 @@ async function loadCeus() {
 function renderCeuTable(rows) {
   const container = document.getElementById('ceuTableBody');
 
+  const visibleUnverified = new Set(rows.filter(r => !r.verified).map(r => r.id));
+  selectedCeuIds = new Set([...selectedCeuIds].filter(id => visibleUnverified.has(id)));
+  updateCeuBulkBar();
+
   if (!rows.length) {
     container.innerHTML = '<div class="lic-empty">No CEU records found.</div>';
     return;
@@ -1145,7 +1190,7 @@ function renderCeuTable(rows) {
 
   container.innerHTML = '';
   rows.forEach(c => {
-    const nameParts = (employeeLookup[c.employee_id] ?? '').split(',');
+    const nameParts = ceuStaffName(c.employee_id).split(',');
     const initials  = [nameParts[1]?.trim()[0], nameParts[0]?.trim()[0]].filter(Boolean).join('').toUpperCase() || '?';
     const licLabel  = c.staff_licenses
       ? c.staff_licenses.license_type + (c.staff_licenses.license_area ? ' · ' + c.staff_licenses.license_area : '')
@@ -1154,9 +1199,12 @@ function renderCeuTable(rows) {
     const card = document.createElement('div');
     card.className = 'ceu-card';
     card.innerHTML = `
+      ${c.verified
+        ? '<span class="ceu-card-check"></span>'
+        : `<input type="checkbox" class="ceu-card-check ceuSelectBox" data-id="${c.id}" aria-label="Select for verification" ${selectedCeuIds.has(c.id) ? 'checked' : ''}>`}
       <div class="lic-card-av">${esc(initials)}</div>
       <div class="ceu-card-body">
-        <div class="ceu-card-title">${esc(employeeLookup[c.employee_id] ?? '—')} · ${esc(c.title)}</div>
+        <div class="ceu-card-title">${esc(ceuStaffName(c.employee_id))} · ${esc(c.title)}</div>
         <div class="ceu-card-meta">
           <span class="ceu-cat ceu-cat-${c.category}">${esc(CEU_CATEGORY_LABELS[c.category] ?? c.category)}</span>
           &nbsp;${esc(licLabel)}${c.provider ? ' · ' + esc(c.provider) : ''}
@@ -1167,6 +1215,10 @@ function renderCeuTable(rows) {
         <div class="ceu-card-date">${formatDate(c.completed_date)}</div>
       </div>
       <div class="ceu-card-actions">
+        ${c.file_path
+          ? `<button class="btn btn-sm viewCeuCertBtn" data-id="${c.id}">View certificate</button>`
+          : '<span class="ceu-no-cert">No certificate</span>'}
+        ${c.verified ? '' : `<button class="btn btn-sm verifyCeuRowBtn" data-id="${c.id}">Verify</button>`}
         <button class="lic-btn-icon editCeuRowBtn" data-id="${c.id}" title="Edit">${EDIT_ICON_SVG}</button>
         <button class="lic-btn-icon lic-btn-danger deleteCeuRowBtn" data-id="${c.id}" title="Delete">${TRASH_ICON_SVG}</button>
       </div>
@@ -1180,6 +1232,126 @@ function renderCeuTable(rows) {
   container.querySelectorAll('.deleteCeuRowBtn').forEach(btn =>
     btn.addEventListener('click', () => deleteCeu(btn.dataset.id))
   );
+  container.querySelectorAll('.viewCeuCertBtn').forEach(btn =>
+    btn.addEventListener('click', () => openCeuCertificate(btn.dataset.id))
+  );
+  container.querySelectorAll('.verifyCeuRowBtn').forEach(btn =>
+    btn.addEventListener('click', () => verifyCeuEntries([btn.dataset.id]))
+  );
+  container.querySelectorAll('.ceuSelectBox').forEach(box =>
+    box.addEventListener('change', () => {
+      if (box.checked) selectedCeuIds.add(box.dataset.id);
+      else selectedCeuIds.delete(box.dataset.id);
+      updateCeuBulkBar();
+    })
+  );
+}
+
+// Same popup-blocker handling as openLicenseAttachment().
+async function openCeuCertificate(ceuId) {
+  const entry = allCeus.find(c => c.id === ceuId);
+  if (!entry?.file_path) return;
+
+  const win = window.open('', '_blank');
+  if (win) win.opener = null;
+  const { data, error } = await supabase.storage
+    .from('ceu-files')
+    .createSignedUrl(entry.file_path, 3600);
+
+  if (error || !data?.signedUrl) {
+    if (win) win.close();
+    console.error('Could not open certificate', error);
+    showToast('Could not open certificate.', 'error');
+    return;
+  }
+
+  if (win) win.location = data.signedUrl;
+  else window.open(data.signedUrl, '_blank', 'noopener');  // fallback if blocked
+}
+
+function updateCeuBulkBar() {
+  const bar = document.getElementById('ceuBulkBar');
+  if (!bar) return;
+  const unverified = allCeus.filter(c => !c.verified).length;
+  const selected   = selectedCeuIds.size;
+
+  bar.hidden = unverified === 0;
+  document.getElementById('ceuBulkCount').textContent = `${selected} of ${unverified} selected`;
+  document.getElementById('ceuBulkVerifyBtn').disabled = selected === 0;
+
+  const selectAll = document.getElementById('ceuSelectAll');
+  selectAll.checked = unverified > 0 && selected === unverified;
+  selectAll.indeterminate = selected > 0 && selected < unverified;
+}
+
+function toggleAllCeus(checked) {
+  selectedCeuIds = new Set(checked ? allCeus.filter(c => !c.verified).map(c => c.id) : []);
+  document.querySelectorAll('.ceuSelectBox').forEach(box => { box.checked = checked; });
+  updateCeuBulkBar();
+}
+
+async function bulkVerifyCeus() {
+  const ids = [...selectedCeuIds];
+  if (!ids.length) return;
+
+  const entries = allCeus.filter(c => selectedCeuIds.has(c.id));
+  const staff   = new Set(entries.map(c => c.employee_id)).size;
+  const noCert  = entries.filter(c => !c.file_path).length;
+  const message = `Verify ${ids.length} ${ids.length === 1 ? 'entry' : 'entries'} for ${staff} staff member${staff === 1 ? '' : 's'}? `
+    + (noCert ? `${noCert} of them ${noCert === 1 ? 'has' : 'have'} no certificate attached. ` : '')
+    + 'Each staff member gets one summary email.';
+
+  const confirmed = await showConfirm('Verify CEU Entries', message, 'Verify');
+  if (confirmed) await verifyCeuEntries(ids);
+}
+
+// The .eq('verified', false) guard means an entry someone else verified in the
+// meantime keeps its original verifier and doesn't get a second audit row.
+async function verifyCeuEntries(ids) {
+  const stamp = {
+    verified:    true,
+    verified_by: currentProfile.user_id,
+    verified_at: new Date().toISOString(),
+  };
+
+  const done = [];
+  let failed = false;
+  for (let i = 0; i < ids.length; i += CEU_VERIFY_BATCH_SIZE) {
+    const { data, error } = await supabase
+      .from('staff_license_ceus')
+      .update(stamp)
+      .in('id', ids.slice(i, i + CEU_VERIFY_BATCH_SIZE))
+      .eq('school_id', currentProfile.school_id)
+      .eq('verified', false)
+      .select('id, employee_id');
+    if (error) { console.error(error); failed = true; break; }
+    done.push(...(data ?? []));
+  }
+
+  if (done.length) {
+    const { error } = await supabase.from('staff_license_ceu_history').insert(done.map(c => ({
+      ceu_id:        c.id,
+      employee_id:   c.employee_id,
+      school_id:     currentProfile.school_id,
+      changed_by:    currentProfile.user_id,
+      change_type:   'updated',
+      field_changes: { verified: { old: false, new: true } },
+    })));
+    if (error) console.error('CEU history write failed', error);
+
+    supabase.functions.invoke('send_license_verification_notification', {
+      body: { record_type: 'ceu', record_ids: done.map(c => c.id) }
+    }).catch(err => console.error('verification notification failed', err));
+  }
+
+  selectedCeuIds = new Set();
+  await loadCeus();
+
+  if (failed) {
+    showToast(`Verified ${done.length} of ${ids.length} entries. Please try the rest again.`, 'error');
+  } else {
+    showToast(`Verified ${done.length} ${done.length === 1 ? 'entry' : 'entries'}.`);
+  }
 }
 
 function exportCeus() {
@@ -1236,25 +1408,15 @@ function renderCeuPanel(lic, ceus) {
   const start   = cycleStartDate(lic.expiration_date);
   const inCycle = start ? ceus.filter(c => c.completed_date >= start) : ceus;
   const profile = ceuTargetProfile(lic, ceuRequirements);
-  const total   = inCycle.reduce((sum, c) => sum + Number(c.ceu_amount), 0);
 
-  let html = `<div class="ceu-progress-total">CEU Progress (this cycle) <span>${total.toFixed(3)} / ${profile ? CEU_TOTAL_TARGET : '—'}</span></div>`;
+  let html = ceuProgressTotalHtml(inCycle, 'CEU Progress (this cycle)', profile ? CEU_TOTAL_TARGET : null);
 
   if (profile) {
-    html += Object.entries(profile).map(([cat, target]) => {
-      const earned = inCycle.filter(c => c.category === cat).reduce((s, c) => s + Number(c.ceu_amount), 0);
-      const pct    = Math.min(100, (earned / target) * 100);
-      const short  = earned < target;
-      return `
-        <div class="ceu-progress-row">
-          <div class="ceu-progress-row-head"><span>${esc(CEU_CATEGORY_LABELS[cat])}</span><span>${earned.toFixed(3)} / ${target}</span></div>
-          <div class="ceu-progress-bar-track"><div class="ceu-progress-bar-fill ${short ? 'short' : ''}" style="width:${pct}%;"></div></div>
-        </div>`;
-    }).join('');
+    html += ceuProgressRowsHtml(inCycle, profile);
   } else if (lic.license_type !== 'CPL') {
     html += `<div class="ceu-no-profile">Only a Continuing Professional License (CPL) carries the NC 8-credit renewal requirement. This is a ${esc(lic.license_type || 'non-CPL')} license, so no category breakdown applies.</div>`;
   } else {
-    const hint = lic.category === 'teaching' ? ' and Grade Authorization' : '';
+    const hint = lic.category === 'teaching' ? ' and Renewal Group' : '';
     html += `<div class="ceu-no-profile">Set Category${hint} above to see the NC category breakdown.</div>`;
   }
 
@@ -1362,7 +1524,7 @@ async function populateCeuLicenseOptions(employeeId, preselectLicenseId) {
   if (!ceuLicensesForStaff[employeeId]) {
     const { data } = await supabase
       .from('staff_licenses')
-      .select('id, license_type, license_area, category, grade_authorization, expiration_date')
+      .select('id, license_type, license_area, category, grade_authorization, renewal_group, expiration_date')
       .eq('school_id', currentProfile.school_id)
       .eq('employee_id', employeeId)
       .order('expiration_date', { ascending: true });
@@ -1600,6 +1762,7 @@ function exportLicenses() {
     'Category':           l.category,
     'License Area':       l.license_area ?? '',
     'Grade Authorization':l.grade_authorization ?? '',
+    'Renewal Group':      l.renewal_group ?? '',
     'Issue Date':         l.issue_date ?? '',
     'Expiration Date':    l.expiration_date ?? '',
     'Days Until Expiry':  l.expiration_date ? daysBetween(today, l.expiration_date) : '',
@@ -1756,18 +1919,26 @@ function wireEvents() {
     toggleProvisionalRow(e.target.checked);
   });
 
-  // Live-refresh the CEU progress panel when Category/Grade change on an
-  // open license, since the NC target profile depends on both.
+  // Live-refresh the CEU progress panel when Category/Renewal Group change on
+  // an open license, since the NC target profile depends on both. Changing the
+  // grade span resets the group to its usual match, which can then be overridden.
   document.getElementById('licCategory')?.addEventListener('change', e => {
+    toggleRenewalGroupField();
     if (!currentEditingLicense) return;
     currentEditingLicense = { ...currentEditingLicense, category: e.target.value };
     renderCeuPanel(currentEditingLicense, currentLicenseCeus);
   });
-  document.getElementById('licGrade')?.addEventListener('change', e => {
+  const applyRenewalGroup = value => {
     if (!currentEditingLicense) return;
-    currentEditingLicense = { ...currentEditingLicense, grade_authorization: e.target.value };
+    currentEditingLicense = { ...currentEditingLicense, renewal_group: value || null };
     renderCeuPanel(currentEditingLicense, currentLicenseCeus);
+  };
+  document.getElementById('licGrade')?.addEventListener('change', e => {
+    const group = defaultRenewalGroup(e.target.value) ?? '';
+    document.getElementById('licRenewalGroup').value = group;
+    applyRenewalGroup(group);
   });
+  document.getElementById('licRenewalGroup')?.addEventListener('change', e => applyRenewalGroup(e.target.value));
 
   // File choose button
   document.getElementById('licFileChooseBtn')?.addEventListener('click', () => {
@@ -1837,7 +2008,10 @@ function wireEvents() {
   });
 
   const ceuDebounced = debounce(() => loadCeus(), 300);
-  ['ceuSearch','ceuCategoryFilter','ceuVerifiedFilter']
+  document.getElementById('ceuSelectAll')?.addEventListener('change', e => toggleAllCeus(e.target.checked));
+  document.getElementById('ceuBulkVerifyBtn')?.addEventListener('click', bulkVerifyCeus);
+
+  ['ceuSearch','ceuScopeFilter','ceuCategoryFilter','ceuVerifiedFilter']
     .forEach(id => document.getElementById(id)?.addEventListener('input', ceuDebounced));
 
   // Hash-based routing on load
@@ -1914,6 +2088,7 @@ const AUDIT_FIELD_LABELS = {
   license_type:        'License Type',
   license_area:        'License Area',
   grade_authorization: 'Grade Authorization',
+  renewal_group:       'Renewal Group',
   issue_date:          'Issue Date',
   expiration_date:     'Expiration Date',
   renewal_status:      'Renewal Status',
@@ -1963,7 +2138,7 @@ function showConfirm(title, message, okLabel = 'Delete') {
 
 function diffObjects(oldObj, newObj) {
   const changes = {};
-  const keys = ['license_number','license_type','category','license_area','grade_authorization',
+  const keys = ['license_number','license_type','category','license_area','grade_authorization','renewal_group',
     'issue_date','expiration_date','status','renewal_status','is_provisional','provisional_type',
     'campus_id','role_applicability','verified','alert_muted','notes','state'];
   keys.forEach(k => {

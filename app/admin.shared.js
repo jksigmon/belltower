@@ -132,9 +132,61 @@ export function ceuTargetProfile(lic, requirements) {
   if (!lic || lic.license_type !== 'CPL') return null;
   const row = requirements.find(r =>
     r.staff_category === lic.category &&
-    (r.grade_band === null || r.grade_band === lic.grade_authorization)
+    (r.grade_band === null || r.grade_band === lic.renewal_group)
   );
   return row ? row.category_targets : null;
+}
+
+/**
+ * The renewal group a license's grade span usually implies. K-12 returns null
+ * on purpose: the group depends on what the teacher is assigned to, so someone
+ * has to pick it.
+ */
+export function defaultRenewalGroup(gradeAuthorization) {
+  return { 'K-6': 'K-5', '6-9': '6-12', '9-12': '6-12' }[gradeAuthorization] ?? null;
+}
+
+/**
+ * Splits a list of CEU entries into verified and pending totals. Both CEU
+ * progress views (Licensure panel, Staff Portal) use this so an entry only
+ * reads as earned once an administrator has signed off on it.
+ */
+export function ceuTotals(entries) {
+  const totals = { verified: 0, pending: 0 };
+  entries.forEach(c => {
+    totals[c.verified ? 'verified' : 'pending'] += Number(c.ceu_amount);
+  });
+  return totals;
+}
+
+function ceuAmountLabel({ verified, pending }, target) {
+  const goal = target == null ? '' : ` / ${target}`;
+  return pending > 0
+    ? `${verified.toFixed(3)} verified + ${pending.toFixed(3)} pending${goal}`
+    : `${verified.toFixed(3)}${goal}`;
+}
+
+/** Headline row: "<label>  1.200 verified + 0.400 pending / 8". */
+export function ceuProgressTotalHtml(entries, label, target) {
+  return `<div class="ceu-progress-total">${esc(label)} <span>${ceuAmountLabel(ceuTotals(entries), target)}</span></div>`;
+}
+
+/** One bar per category. Green or amber is verified, the pale segment is pending. */
+export function ceuProgressRowsHtml(entries, profile) {
+  return Object.entries(profile).map(([cat, target]) => {
+    const totals     = ceuTotals(entries.filter(c => c.category === cat));
+    const verifiedPct = Math.min(100, (totals.verified / target) * 100);
+    const pendingPct  = Math.min(100 - verifiedPct, (totals.pending / target) * 100);
+    const short       = totals.verified < target;
+    return `
+      <div class="ceu-progress-row">
+        <div class="ceu-progress-row-head"><span>${esc(CEU_CATEGORY_LABELS[cat] ?? cat)}</span><span>${ceuAmountLabel(totals, target)}</span></div>
+        <div class="ceu-progress-bar-track">
+          <div class="ceu-progress-bar-fill ${short ? 'short' : ''}" style="width:${verifiedPct}%;"></div>
+          <div class="ceu-progress-bar-fill pending" style="width:${pendingPct}%;"></div>
+        </div>
+      </div>`;
+  }).join('');
 }
 
 /* ===============================

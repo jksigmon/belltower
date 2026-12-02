@@ -549,7 +549,7 @@
 
 .chap-row td { vertical-align:middle; }
 .chap-name strong { display:block; font-size:14px; }
-.chap-name span   { font-size:12px; color:var(--text-muted,#6b7280); }
+.chap-name div > span { font-size:12px; color:var(--text-muted,#6b7280); }
 .chap-students    { font-size:12px; color:var(--text-muted,#6b7280); }
 
 .student-attending-toggle { display:flex; align-items:center; gap:8px; cursor:pointer; }
@@ -1020,12 +1020,13 @@ select.admin-input { padding-right:28px; background-image:url("data:image/svg+xm
   font-size: 0.75rem; color: #6b7280; margin-bottom: 3px;
 }
 .ceu-progress-bar-track {
-  height: 6px; border-radius: 999px; background: #f1f5f9; overflow: hidden;
+  display: flex; height: 6px; border-radius: 999px; background: #f1f5f9; overflow: hidden;
 }
 .ceu-progress-bar-fill {
   height: 100%; border-radius: 999px; background: #22c55e; transition: width 0.2s;
 }
 .ceu-progress-bar-fill.short { background: #f59e0b; }
+.ceu-progress-bar-fill.pending { background: #bfdbfe; border-radius: 0; }
 .ceu-no-profile {
   font-size: 0.8rem; color: #9ca3af; padding: 8px 0;
 }
@@ -2303,6 +2304,17 @@ select.admin-input { padding-right:28px; background-image:url("data:image/svg+xm
             <option value="K-12">K-12</option>
           </select>
         </div>
+        <div class="drawer-field" id="staffLicRenewalGroupField">
+          <label>Renewal Group</label>
+          <select id="staffLicRenewalGroup" class="form-input">
+            <option value="">Not set</option>
+            <option value="K-5">K-5</option>
+            <option value="6-12">6-12</option>
+          </select>
+          <div class="muted" style="font-size:0.75rem;margin-top:4px;">Use the grades you teach now, which can differ from your license. This sets your CEU targets.</div>
+        </div>
+      </div>
+      <div class="drawer-row-2">
         <div class="drawer-field">
           <label>State</label>
           <select id="staffLicState" class="form-input">
@@ -2379,7 +2391,6 @@ select.admin-input { padding-right:28px; background-image:url("data:image/svg+xm
           <select id="staffCeuCategory" class="form-input">
             <option value="literacy">Literacy</option>
             <option value="content">Content</option>
-            <option value="digital_learning">Digital Learning</option>
             <option value="administration">Administration</option>
             <option value="professional_discipline">Professional Discipline</option>
             <option value="general_other">General / Other</option>
@@ -2547,7 +2558,7 @@ import { initUserMenu } from '/app/user-menu.js?v=2';
 import { requireAuth } from '/app/admin.auth.js?v=2';
 import { loadWeather } from '/app/weather.js';
 import { initCalendarStrip } from '/app/calendar-strip.js';
-import { esc, GRADE_ORDER, gradeLabel, loadSchoolConfig, debounce, toLocalISODate, fmtShortDate, initDashClamps, BDAY_VISIBLE, getAvatarColor, renderQuickActions, QA_ICONS, todayISO, loadCeuRenewalRequirements, ceuTargetProfile, CEU_CATEGORY_LABELS, CEU_TOTAL_TARGET, loadNoSchoolDays, noSchoolDaysInRange } from '/app/admin.shared.js?v=13';
+import { esc, GRADE_ORDER, gradeLabel, loadSchoolConfig, debounce, toLocalISODate, fmtShortDate, initDashClamps, BDAY_VISIBLE, getAvatarColor, renderQuickActions, QA_ICONS, todayISO, loadCeuRenewalRequirements, ceuTargetProfile, defaultRenewalGroup, ceuProgressTotalHtml, ceuProgressRowsHtml, ceuTotals, CEU_CATEGORY_LABELS, CEU_TOTAL_TARGET, loadNoSchoolDays, noSchoolDaysInRange } from '/app/admin.shared.js?v=15';
 import { renderInventoryGrid, buildAssignmentMap, nextStatus, updateCellStatus, statusLabel } from '/app/inventory-grid.js';
 import { initStaffResources } from '/app/staff.resources.js?v=1';
 import { VOLUNTEER_ROLES, roleCheckboxGridHTML, wireRoleDetailsRequirement, rolesRequireDetails, DETAIL_ROLE_HINT, DETAIL_ROLE_ERROR } from '/app/compliance.roles.js?v=3';
@@ -5063,7 +5074,6 @@ function renderMyCeuProgress(licenses, ceusByLicense, generalCeus = []) {
     const start = ceuCycleStartDate(lic.expiration_date);
     const inCycle = start ? ceus.filter(c => c.completed_date >= start) : ceus;
     const profile = ceuTargetProfile(lic, myCeuRequirements);
-    const total   = inCycle.reduce((sum, c) => sum + Number(c.ceu_amount), 0);
 
     const label = lic.license_type + (lic.license_area ? ' – ' + lic.license_area : '');
     const verifiedBadge = lic.verified
@@ -5078,23 +5088,14 @@ function renderMyCeuProgress(licenses, ceusByLicense, generalCeus = []) {
           ${lic.verified ? '' : `<button type="button" class="btn btn-sm staffDeleteLicBtn" data-id="${esc(lic.id)}" style="color:#dc2626;border-color:#fca5a5;" title="Delete (pending verification)">Delete License</button>`}
         </span>
       </div>
-      <div class="ceu-progress-total">Total <span>${total.toFixed(3)} / ${profile ? CEU_TOTAL_TARGET : '—'}</span></div>`;
+      ${ceuProgressTotalHtml(inCycle, 'Total', profile ? CEU_TOTAL_TARGET : null)}`;
 
     if (profile) {
-      html += Object.entries(profile).map(([cat, target]) => {
-        const earned = inCycle.filter(c => c.category === cat).reduce((s, c) => s + Number(c.ceu_amount), 0);
-        const pct    = Math.min(100, (earned / target) * 100);
-        const short  = earned < target;
-        return `
-          <div class="ceu-progress-row">
-            <div class="ceu-progress-row-head"><span>${esc(CEU_CATEGORY_LABELS[cat])}</span><span>${earned.toFixed(3)} / ${target}</span></div>
-            <div class="ceu-progress-bar-track"><div class="ceu-progress-bar-fill ${short ? 'short' : ''}" style="width:${pct}%;"></div></div>
-          </div>`;
-      }).join('');
+      html += ceuProgressRowsHtml(inCycle, profile);
     } else if (lic.license_type !== 'CPL') {
       html += `<div class="ceu-no-profile">Only a Continuing Professional License (CPL) carries the NC 8-credit renewal requirement, so this license type has no category breakdown.</div>`;
     } else {
-      html += `<div class="ceu-no-profile">Category not set for this license — contact an administrator to see the NC category breakdown.</div>`;
+      html += `<div class="ceu-no-profile">Renewal Group not set for this license. Contact an administrator to see the NC category breakdown.</div>`;
     }
 
     if (inCycle.length) {
@@ -5107,13 +5108,13 @@ function renderMyCeuProgress(licenses, ceusByLicense, generalCeus = []) {
     return html;
   }).join('');
 
-  const generalTotal = generalCeus.reduce((sum, c) => sum + Number(c.ceu_amount), 0);
+  const generalTotals = ceuTotals(generalCeus);
   const generalCard = `<div class="ceu-license-card">
     <div class="ceu-license-card-head" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
       <span style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">General CEUs <span class="muted" style="font-weight:400;font-size:0.78rem;">(not linked to a license)</span></span>
       <button type="button" class="btn btn-sm staffAddCeuBtn" data-license-id="">+ Add CEU</button>
     </div>
-    <div class="ceu-progress-total">Total <span>${generalTotal.toFixed(3)} CEU${generalTotal === 1 ? '' : 's'}</span></div>
+    <div class="ceu-progress-total">Total <span>${generalTotals.verified.toFixed(3)} verified + ${generalTotals.pending.toFixed(3)} pending</span></div>
     ${generalCeus.length
       ? '<div class="ceu-entry-list">' + generalCeus.map(myCeuEntryRow).join('') + '</div>'
       : '<div class="ceu-no-profile">No general CEU entries logged yet.</div>'}
@@ -5162,6 +5163,8 @@ function openStaffLicenseModal() {
   document.getElementById('staffLicType').value       = '';
   document.getElementById('staffLicCategory').value   = 'teaching';
   document.getElementById('staffLicGrade').value      = '';
+  document.getElementById('staffLicRenewalGroup').value = '';
+  document.getElementById('staffLicRenewalGroupField').style.display = '';
   document.getElementById('staffLicState').value      = 'NC';
   document.getElementById('staffLicNumber').value     = '';
   document.getElementById('staffLicArea').value       = '';
@@ -5215,6 +5218,9 @@ document.getElementById('staffLicSaveBtn')?.addEventListener('click', async () =
     category:             document.getElementById('staffLicCategory').value,
     license_area:         document.getElementById('staffLicArea').value.trim() || null,
     grade_authorization:  document.getElementById('staffLicGrade').value || null,
+    renewal_group:        document.getElementById('staffLicCategory').value === 'teaching'
+                            ? document.getElementById('staffLicRenewalGroup').value || null
+                            : null,
     issue_date:           document.getElementById('staffLicIssueDate').value || null,
     expiration_date:      expDate,
     status:               'active',
@@ -5270,6 +5276,13 @@ document.getElementById('staffLicSaveBtn')?.addEventListener('click', async () =
   supabase.functions.invoke('send_license_submission_notification', {
     body: { record_type: 'license', record_id: data.id }
   }).catch(err => console.error('submission notification failed', err));
+});
+
+document.getElementById('staffLicGrade')?.addEventListener('change', e => {
+  document.getElementById('staffLicRenewalGroup').value = defaultRenewalGroup(e.target.value) ?? '';
+});
+document.getElementById('staffLicCategory')?.addEventListener('change', e => {
+  document.getElementById('staffLicRenewalGroupField').style.display = e.target.value === 'teaching' ? '' : 'none';
 });
 
 async function deleteMyLicense(id) {

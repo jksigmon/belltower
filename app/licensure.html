@@ -382,7 +382,23 @@
     .ceu-card-amount { text-align: right; min-width: 76px; flex-shrink: 0; }
     .ceu-card-ceus { font-size: 0.8125rem; font-weight: 600; color: #374151; }
     .ceu-card-date { font-size: 0.7rem; color: #9ca3af; margin-top: 1px; }
-    .ceu-card-actions { display: flex; gap: 4px; flex-shrink: 0; }
+    .ceu-card-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+    .ceu-card-check { width: 16px; height: 16px; margin: 0; flex-shrink: 0; }
+    .ceu-no-cert { font-size: 0.72rem; color: #b45309; margin-right: 4px; }
+    .ceu-bulk-bar {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 12px;
+      padding: 10px 16px; margin-bottom: 12px;
+      background: #f8fafc; border: 1px solid #e5e7eb; border-radius: 10px;
+    }
+    .ceu-bulk-bar[hidden] { display: none; }
+    .ceu-bulk-all { display: flex; align-items: center; gap: 8px; font-size: 0.8125rem; font-weight: 600; color: #374151; cursor: pointer; }
+    .ceu-bulk-count { font-size: 0.8125rem; color: #6b7280; }
+    .ceu-bulk-help { margin-left: auto; font-size: 0.8125rem; }
+    .ceu-bulk-bar .btn-primary { height: 34px; }
+    @media (max-width: 720px) {
+      .ceu-card { flex-wrap: wrap; }
+      .ceu-card-actions { width: 100%; justify-content: flex-end; }
+    }
 
     /* ── CEU progress panel (inside license drawer) ── */
     .ceu-progress-total {
@@ -396,12 +412,13 @@
       font-size: 0.75rem; color: #6b7280; margin-bottom: 3px;
     }
     .ceu-progress-bar-track {
-      height: 6px; border-radius: 999px; background: #f1f5f9; overflow: hidden;
+      display: flex; height: 6px; border-radius: 999px; background: #f1f5f9; overflow: hidden;
     }
     .ceu-progress-bar-fill {
       height: 100%; border-radius: 999px; background: #22c55e; transition: width 0.2s;
     }
     .ceu-progress-bar-fill.short { background: #f59e0b; }
+    .ceu-progress-bar-fill.pending { background: #bfdbfe; border-radius: 0; }
     .ceu-no-profile {
       font-size: 0.8rem; color: #9ca3af; padding: 8px 0;
     }
@@ -751,11 +768,14 @@
       <div class="lic-toolbar">
         <div class="lic-filters">
           <input type="text" id="ceuSearch" placeholder="Search staff or PD title…">
+          <select id="ceuScopeFilter" hidden>
+            <option value="mine">My staff</option>
+            <option value="">All staff</option>
+          </select>
           <select id="ceuCategoryFilter">
             <option value="">All categories</option>
             <option value="literacy">Literacy</option>
             <option value="content">Content</option>
-            <option value="digital_learning">Digital Learning</option>
             <option value="administration">Administration</option>
             <option value="professional_discipline">Professional Discipline</option>
             <option value="general_other">General / Other</option>
@@ -770,6 +790,16 @@
           <button class="btn btn-primary" id="addCeuBtn">+ Add CEU</button>
           <button class="btn" id="exportCeusBtn">Export</button>
         </div>
+      </div>
+
+      <div id="ceuBulkBar" class="ceu-bulk-bar" hidden>
+        <label class="ceu-bulk-all">
+          <input type="checkbox" id="ceuSelectAll">
+          Select all unverified shown
+        </label>
+        <span id="ceuBulkCount" class="ceu-bulk-count"></span>
+        <button class="btn btn-primary btn-sm" id="ceuBulkVerifyBtn" disabled>Verify selected</button>
+        <a class="ceu-bulk-help" href="/help.html#section-licensure" target="_blank" rel="noopener">How to verify CEUs</a>
       </div>
 
       <div id="ceuTableBody" class="lic-card-list">
@@ -928,6 +958,16 @@
           <option value="9-12">9-12</option>
           <option value="K-12">K-12</option>
         </select>
+      </div>
+
+      <div class="drawer-field" id="licRenewalGroupField">
+        <label>Renewal Group</label>
+        <select id="licRenewalGroup" class="form-input">
+          <option value="">Not set</option>
+          <option value="K-5">K-5</option>
+          <option value="6-12">6-12</option>
+        </select>
+        <div class="muted" style="font-size:0.75rem;margin-top:4px;">Sets the CEU targets. Use the grades this person teaches now, which can differ from the license.</div>
       </div>
     </div>
 
@@ -1105,7 +1145,6 @@
           <select id="ceuCategory" class="form-input">
             <option value="literacy">Literacy</option>
             <option value="content">Content</option>
-            <option value="digital_learning">Digital Learning</option>
             <option value="administration">Administration</option>
             <option value="professional_discipline">Professional Discipline</option>
             <option value="general_other">General / Other</option>
@@ -1192,7 +1231,7 @@
   window.closeOpenDrawer = closeOpenDrawer;
 </script>
 
-<script type="module" src="/app/admin.licensure.js"></script>
+<script type="module" src="/app/admin.licensure.js?v=3"></script>
 <script src="/app/nav-mobile.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/lucide@0.469.0/dist/umd/lucide.min.js"></script>
 <script>if (window.lucide) lucide.createIcons();</script>

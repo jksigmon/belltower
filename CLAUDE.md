@@ -112,7 +112,7 @@ All functions use the Deno runtime and `SUPABASE_SERVICE_ROLE_KEY` (bypasses RLS
 | `send_pto_notifications` | Send email notifications via Resend |
 | `send_license_alerts` | Send licensure expiry alerts (cron-driven, threshold-based) |
 | `send_license_submission_notification` | Email licensure admins when staff self-submit a new license or CEU entry pending verification |
-| `send_license_verification_notification` | Email a staff member when an admin verifies (or un-verifies) one of their licenses or CEU entries |
+| `send_license_verification_notification` | Email a staff member when an admin verifies (or un-verifies) one of their licenses or CEU entries. Pass `record_ids` for a bulk verify: one summary email per staff member, and the caller must have `can_manage_licensure` |
 | `send_request_notification` | Email managers on a new Requests-module submission, and confirm receipt to the submitter |
 | `send_request_update_notification` | Email the submitter when a manager changes a request's status or notes |
 | `forward_request` | Email a request's full submission to an admin-approved destination (`request_forward_destinations`); JWT-authenticated, checks `can_action_request()`, logs to `request_forwards` and adds a line to the manager notes |

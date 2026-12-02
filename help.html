@@ -1232,9 +1232,35 @@ mark { background: #fef9c3; border-radius: 2px; padding: 0 2px; }
       </button>
       <div class="faq-answer">
         <p>Open a staff member's license from <strong>All Licenses</strong> and find the <strong>CEU Progress</strong> section, or use the <strong>CEUs</strong> tab to log an entry for any staff member/license from one place. Each entry records a category, hours (or semester credits for college coursework), the completion date, and an optional proof-of-completion file.</p>
-        <p>North Carolina requires 8 CEUs (80 clock hours) per 5-year Continuing Professional License renewal cycle, split across role-based categories — the progress bars only appear once a license's <strong>Category</strong> and, for teaching licenses, <strong>Grade Authorization</strong> are set, since NC's category minimums (e.g. Literacy for PreK-6) depend on both.</p>
+        <p>North Carolina requires 8 CEUs (80 clock hours) per 5-year Continuing Professional License renewal cycle, split across role-based categories. The progress bars only appear once a license's <strong>Category</strong> and, for teaching licenses, <strong>Renewal Group</strong> are set, since NC's category minimums depend on both: 3 Subject Area, 3 Literacy, and 2 General for K-5, and 4 Subject Area and 4 General for grades 6-12. Student services staff need 4 Professional Discipline and 4 General, and administrators need 4 Executive's Role and 4 General.</p>
+        <p><strong>Renewal Group</strong> is separate from <strong>Grade Authorization</strong>. Grade Authorization is what the license covers, and Renewal Group is the K-5 or 6-12 targets the person renews under, based on what they teach now. Belltower fills it in from the license (K-6 becomes K-5, and 6-9 or 9-12 becomes 6-12), and you can change it. For example, a K-6 licensee teaching 6th grade should be 6-12. K-12 licenses need someone to choose, because the license doesn't say which applies. Bars won't appear until it's set.</p>
         <p>1 CEU equals 10 clock hours for LEA in-service/approved workshops, or 1.5 CEUs per semester credit for college coursework — the CEU amount is calculated automatically from whichever you enter.</p>
         <p>The 8-credit renewal requirement only applies to a Continuing Professional License (CPL). Other license types (Initial Professional, Residency, Emergency, Permit, CTE Provisional) don't carry it, so the CEU Progress section won't show a category breakdown for those.</p>
+      </div>
+    </div>
+
+    <div class="faq-item">
+      <button class="faq-question">
+        How do I verify CEU entries for my staff?
+        <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+      </button>
+      <div class="faq-answer">
+        <p>Anyone with the <strong>Manage licensure</strong> permission can verify entries. Your school decides who signs off, and the My staff filter below shows the people assigned to you as their Supervisor.</p>
+        <ol>
+          <li>In the Admin Panel, go to <strong>Licensure</strong> and open the <strong>CEUs</strong> tab.</li>
+          <li>If staff report to you, the list starts on <strong>My staff</strong>. Change it to <strong>All staff</strong> to see everyone.</li>
+          <li>Change the <strong>Verified &amp; unverified</strong> filter to <strong>Unverified only</strong> to see just what is waiting.</li>
+          <li>Click <strong>View certificate</strong> on an entry to open the attached document in a new tab. Entries with nothing attached say <strong>No certificate</strong>.</li>
+          <li>Check that the certificate matches the title, date, and hours, and that the category is right. To fix something, click the pencil icon, change it, and save.</li>
+          <li>Click <strong>Verify</strong> on the entry.</li>
+        </ol>
+        <p><strong>To verify several at once:</strong> check the box on the left of each entry, or use <strong>Select all unverified shown</strong>, then click <strong>Verify selected</strong>. Only the entries matching your current filters are selected, so you can narrow the list first, for example by searching for one staff member. Belltower shows how many entries you're verifying and how many have no certificate before anything changes.</p>
+        <p>Each staff member gets one email listing everything you just verified, instead of one email per entry.</p>
+        <p><strong>To undo a verification:</strong> click the pencil icon, uncheck <strong>Verified</strong>, and save. The staff member is notified.</p>
+        <div class="tip">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          Progress bars show verified and pending credits separately. Solid color is verified, and pale blue is logged but still waiting on sign-off. A category only reads as complete once enough of it is verified.
+        </div>
       </div>
     </div>
   </div>
@@ -1857,7 +1883,7 @@ mark { background: #fef9c3; border-radius: 2px; padding: 0 2px; }
         <p>Once you've filtered down to the group you want, <strong>Mark filtered attending</strong> / <strong>Mark filtered not attending</strong> apply to everyone currently shown — e.g. filter to one homeroom and mark that whole group in one click, instead of toggling each student individually. <strong>Export CSV</strong> exports whatever's currently filtered too.</p>
         <div class="tip">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-          If a student already has a payment recorded and payment tracking is on, you can't mark them not attending until that payment is waived or refunded on the Payments tab — this protects the payment record from being deleted by accident. A bulk "mark not attending" action skips those students automatically and tells you how many were skipped.
+          If a student already has a payment recorded and payment tracking is on, you can't mark them not attending until that payment is voided or waived on the Payments tab. This protects the payment record from being deleted by accident. A bulk "mark not attending" action skips those students automatically and tells you how many were skipped.
         </div>
       </div>
     </div>
@@ -1987,6 +2013,7 @@ mark { background: #fef9c3; border-radius: 2px; padding: 0 2px; }
         <ul>
           <li>Click <strong>Record</strong> to log a payment received — enter the amount, date, and optional notes. Partial payments accumulate and the status updates automatically.</li>
           <li>Click <strong>Waive</strong> to mark a student as exempt from payment. You can enter a reason, which is saved for your records.</li>
+          <li>Click <strong>History</strong> to see every payment recorded for a student. If you entered the wrong amount, click <strong>Void</strong> next to that payment, then use <strong>Record</strong> to enter the correct one. A voided payment comes off the total but stays in the list (crossed out) so there is a record of it.</li>
         </ul>
         <p>Payment statuses: <strong>Unpaid</strong>, <strong>Partial</strong> (some amount received), <strong>Paid</strong> (full amount on file), and <strong>Waived</strong>. The summary cards at the top give you a count across all four states, plus a dollar total ("$X of $Y collected") for the trip as a whole.</p>
         <div class="tip">
