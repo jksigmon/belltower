@@ -3321,6 +3321,14 @@ nav a[data-cap-group] {
   overflow: hidden;
 }
 
+/* Winter photo, Dec 1 to Jan 10. app/seasonal.js sets html.winter. */
+html.winter .dash-banner {
+  background-image: url('/images/portal-winter-hero.jpg');
+  background-image: image-set(
+    url('/images/portal-winter-hero.avif') type('image/avif'),
+    url('/images/portal-winter-hero.jpg') type('image/jpeg'));
+}
+
 .dash-banner::before {
   content: "";
   position: absolute;
