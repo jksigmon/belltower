@@ -1607,7 +1607,10 @@ function renderColumn(bodyId, emptyId, students, statusClass, multi, emptyMsg) {
   delete body.dataset.emptyState;
   body.innerHTML = '';
 
-  if (multi) {
+  // Called/Recalled stay in strict time order across classes (grouping by class
+  // buried one class's students below the fold). Each card carries its teacher's
+  // name instead. Waiting keeps the per-class groups.
+  if (multi && statusClass === 'waiting') {
     const groups = new Map();
     students.forEach(s => {
       const { key, name } = getStudentGroup(s);
@@ -1622,13 +1625,14 @@ function renderColumn(bodyId, emptyId, students, statusClass, multi, emptyMsg) {
       gs.forEach(s => body.appendChild(buildCard(s, statusClass)));
     });
   } else {
-    students.forEach(s => body.appendChild(buildCard(s, statusClass)));
+    students.forEach(s => body.appendChild(buildCard(s, statusClass, multi)));
   }
 }
 
-function buildCard(student, statusClass) {
+function buildCard(student, statusClass, showClass = false) {
   const tag   = familyTagMap.get(student.family_id) ?? '';
   const grade = student.grade_level ? ` <span class="cl-card-grade">· ${esc(student.grade_level)}</span>` : '';
+  const cls = showClass && statusClass !== 'waiting' ? ` <span class="cl-card-grade">· ${esc(getStudentGroup(student).name)}</span>` : '';
   let icon = '', timeStr = '';
 
   if (statusClass === 'recalled') {
@@ -1654,7 +1658,7 @@ function buildCard(student, statusClass) {
   el.innerHTML = `
     ${icon ? `<span class="cl-card-icon">${icon}</span>` : ''}
     <span class="cl-card-body">
-      <span class="cl-card-name">${esc(student.preferred_name || student.first_name)} ${esc(student.last_name)}${grade}</span>
+      <span class="cl-card-name">${esc(student.preferred_name || student.first_name)} ${esc(student.last_name)}${grade}${cls}</span>
     </span>
     <span class="cl-card-meta">
       ${timeStr}
@@ -2043,13 +2047,373 @@ function playAllCallSound() {
     [880,    0.32, 0.10, 0.35, 'square'],
     [1046.5, 0.50, 0.40, 0.35, 'sine'],
   ]);
-  fireConfetti();
+  // Decoration only: a failure here must never stop the callers that render
+  // the columns right after the banner updates.
+  try { fireConfetti(); } catch (e) { console.warn('all-call animation failed', e); }
 }
 
 // Full-screen confetti burst for All Call — hand-rolled canvas particles
 // rather than a library, matching the existing hand-rolled Web Audio tones.
 const CONFETTI_COLORS = ['#22a05f', '#e9470c', '#2563eb', '#f59e0b', '#a855f7'];
+// Dec 1 through Dec 30 swaps the burst for falling Christmas icons (trees,
+// presents, candy canes, gingerbread men and more). Add ?xmas=1 to the URL to preview outside those dates.
+function isHolidaySeason() {
+  if (new URLSearchParams(location.search).has('xmas')) return true;
+  const d = new Date();
+  return d.getMonth() === 11 && d.getDate() <= 30;
+}
+
+// Flat icon set in the style of a thick-outline sticker sheet. Each icon is
+// drawn once in a 100x100 box into a small offscreen canvas, then stamped
+// per frame with drawImage(), which is far cheaper than redrawing paths.
+const HOLIDAY_INK = '#2b2b2b';
+const HOLIDAY_RED = '#d9534a';
+const HOLIDAY_GREEN = '#4fa56b';
+const HOLIDAY_TAN = '#d9a45b';
+
+function hPath(ctx, fill, build) {
+  ctx.beginPath();
+  build(ctx);
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  ctx.stroke();
+}
+function hRect(ctx, x, y, w, h, r) {
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+function hDot(ctx, x, y, r, fill) {
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = fill;
+  ctx.fill();
+}
+
+const HOLIDAY_ICONS = {
+  ornament(ctx) {
+    hPath(ctx, '#f2c14e', c => hRect(c, 43, 4, 14, 12, 3));
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(50, 58, 36, 0, Math.PI * 2);
+    ctx.fillStyle = HOLIDAY_RED;
+    ctx.fill();
+    ctx.clip();
+    hPath(ctx, HOLIDAY_GREEN, c => {
+      c.moveTo(0, 50);
+      c.bezierCurveTo(30, 36, 62, 68, 100, 44);
+      c.lineTo(100, 68);
+      c.bezierCurveTo(62, 92, 30, 60, 0, 74);
+      c.closePath();
+    });
+    ctx.restore();
+    hPath(ctx, null, c => c.arc(50, 58, 36, 0, Math.PI * 2));
+  },
+  holly(ctx) {
+    const leaf = (angle) => {
+      ctx.save();
+      ctx.translate(50, 58);
+      ctx.rotate(angle);
+      hPath(ctx, HOLIDAY_GREEN, c => {
+        c.moveTo(0, 0);
+        c.quadraticCurveTo(-8, -10, -16, -14);
+        c.lineTo(-10, -22);
+        c.lineTo(-18, -30);
+        c.lineTo(-8, -36);
+        c.lineTo(0, -48);
+        c.lineTo(8, -36);
+        c.lineTo(18, -30);
+        c.lineTo(10, -22);
+        c.lineTo(16, -14);
+        c.quadraticCurveTo(8, -10, 0, 0);
+        c.closePath();
+      });
+      ctx.restore();
+    };
+    leaf(0);
+    leaf(-1.15);
+    leaf(1.15);
+    ctx.lineWidth = 5;
+    [[42, 58], [58, 58], [50, 72]].forEach(([x, y]) => {
+      hPath(ctx, HOLIDAY_RED, c => c.arc(x, y, 9, 0, Math.PI * 2));
+    });
+  },
+  santa(ctx) {
+    hPath(ctx, '#ffffff', c => c.ellipse(50, 66, 34, 28, 0, 0, Math.PI * 2));
+    hPath(ctx, '#f0b3a8', c => c.ellipse(50, 48, 22, 18, 0, 0, Math.PI * 2));
+    hPath(ctx, HOLIDAY_RED, c => {
+      c.moveTo(18, 30);
+      c.bezierCurveTo(14, 2, 56, -4, 82, 16);
+      c.lineTo(84, 30);
+      c.closePath();
+    });
+    hPath(ctx, '#ffffff', c => hRect(c, 14, 24, 72, 15, 7));
+    hPath(ctx, '#ffffff', c => c.arc(84, 18, 8, 0, Math.PI * 2));
+    hDot(ctx, 41, 47, 2.5, HOLIDAY_INK);
+    hDot(ctx, 59, 47, 2.5, HOLIDAY_INK);
+    hPath(ctx, '#ffffff', c => c.ellipse(50, 63, 19, 8, 0, 0, Math.PI * 2));
+    hPath(ctx, HOLIDAY_RED, c => c.arc(50, 55, 6, 0, Math.PI * 2));
+  },
+  gingerbread(ctx) {
+    const limbs = [
+      [50, 40, 50, 66, 26],   // torso
+      [42, 42, 14, 56, 14],   // arms
+      [58, 42, 86, 56, 14],
+      [42, 66, 28, 84, 15],   // legs
+      [58, 66, 72, 84, 15],
+    ];
+    const paint = (color, extra) => {
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineCap = 'round';
+      limbs.forEach(([x1, y1, x2, y2, w]) => {
+        ctx.lineWidth = w + extra;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+      });
+      ctx.beginPath();
+      ctx.arc(50, 24, 17 + extra / 2, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    paint(HOLIDAY_INK, 10);
+    paint(HOLIDAY_TAN, 0);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    [[18, 54, 24, 51], [82, 54, 76, 51], [30, 79, 26, 84], [70, 79, 74, 84]].forEach(([x1, y1, x2, y2]) => {
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    });
+    hDot(ctx, 43, 21, 2.2, HOLIDAY_INK);
+    hDot(ctx, 57, 21, 2.2, HOLIDAY_INK);
+    ctx.strokeStyle = HOLIDAY_RED;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(50, 25, 8, 0.15 * Math.PI, 0.85 * Math.PI);
+    ctx.stroke();
+    hDot(ctx, 50, 46, 3.5, HOLIDAY_GREEN);
+    hDot(ctx, 50, 58, 3.5, HOLIDAY_GREEN);
+  },
+  cookie(ctx) {
+    const A = { x: 50, y: 54, r: 38 }, B = { x: 22, y: 28, r: 15 };
+    const dx = B.x - A.x, dy = B.y - A.y, d = Math.hypot(dx, dy);
+    const a = (A.r * A.r - B.r * B.r + d * d) / (2 * d);
+    const h = Math.sqrt(A.r * A.r - a * a);
+    const px = A.x + (a * dx) / d, py = A.y + (a * dy) / d;
+    const i1 = { x: px + (h * dy) / d, y: py - (h * dx) / d };
+    const i2 = { x: px - (h * dy) / d, y: py + (h * dx) / d };
+    const TAU = Math.PI * 2;
+    const norm = t => ((t % TAU) + TAU) % TAU;
+    const t1 = Math.atan2(i1.y - A.y, i1.x - A.x), t2 = Math.atan2(i2.y - A.y, i2.x - A.x);
+    const tb = Math.atan2(dy, dx);
+    const ccwA = norm(tb - t1) < norm(t2 - t1);
+    const u1 = Math.atan2(i1.y - B.y, i1.x - B.x), u2 = Math.atan2(i2.y - B.y, i2.x - B.x);
+    const tA = Math.atan2(-dy, -dx);
+    const ccwB = !(norm(tA - u2) < norm(u1 - u2));
+    hPath(ctx, HOLIDAY_TAN, c => {
+      c.arc(A.x, A.y, A.r, t1, t2, ccwA);
+      c.arc(B.x, B.y, B.r, u2, u1, ccwB);
+      c.closePath();
+    });
+    [[52, 36], [70, 52], [40, 56], [58, 72], [32, 74]].forEach(([x, y]) => hDot(ctx, x, y, 4.5, '#7a4a21'));
+  },
+  cane(ctx) {
+    const path = () => {
+      ctx.beginPath();
+      ctx.moveTo(38, 86);
+      ctx.lineTo(38, 34);
+      ctx.arc(54, 34, 16, Math.PI, 0);
+    };
+    ctx.setLineDash([]);
+    ctx.lineCap = 'round';
+    path();
+    ctx.lineWidth = 22;
+    ctx.strokeStyle = HOLIDAY_INK;
+    ctx.stroke();
+    ctx.lineCap = 'butt';
+    path();
+    ctx.lineWidth = 12;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    path();
+    ctx.setLineDash([7, 7]);
+    ctx.strokeStyle = HOLIDAY_RED;
+    ctx.stroke();
+    ctx.setLineDash([]);
+  },
+  stocking(ctx) {
+    const boot = c => {
+      c.moveTo(50, 22);
+      c.lineTo(78, 22);
+      c.lineTo(76, 64);
+      c.bezierCurveTo(76, 80, 70, 92, 56, 92);
+      c.lineTo(30, 92);
+      c.bezierCurveTo(12, 92, 8, 72, 24, 68);
+      c.lineTo(48, 58);
+      c.closePath();
+    };
+    hPath(ctx, HOLIDAY_RED, boot);
+    ctx.save();
+    ctx.beginPath();
+    boot(ctx);
+    ctx.clip();
+    hDot(ctx, 20, 80, 15, HOLIDAY_GREEN);
+    hDot(ctx, 74, 88, 14, HOLIDAY_GREEN);
+    ctx.restore();
+    hPath(ctx, null, boot);
+    hPath(ctx, '#ffffff', c => hRect(c, 44, 10, 40, 16, 7));
+  },
+  tree(ctx) {
+    hPath(ctx, '#7c4a21', c => c.rect(42, 86, 16, 10));
+    hPath(ctx, HOLIDAY_GREEN, c => {
+      c.moveTo(50, 4);
+      c.lineTo(70, 34);
+      c.lineTo(60, 34);
+      c.lineTo(80, 62);
+      c.lineTo(68, 62);
+      c.lineTo(92, 88);
+      c.lineTo(8, 88);
+      c.lineTo(32, 62);
+      c.lineTo(20, 62);
+      c.lineTo(40, 34);
+      c.lineTo(30, 34);
+      c.closePath();
+    });
+    [[50, 30], [40, 54], [62, 52], [30, 76], [66, 76]].forEach(([x, y]) => hDot(ctx, x, y, 4.5, HOLIDAY_RED));
+  },
+  present(ctx) {
+    hPath(ctx, HOLIDAY_RED, c => c.rect(14, 46, 72, 48));
+    hPath(ctx, HOLIDAY_RED, c => c.rect(8, 32, 84, 16));
+    hPath(ctx, HOLIDAY_GREEN, c => c.rect(43, 32, 14, 62));
+    hPath(ctx, '#ffffff', c => {
+      c.moveTo(50, 32);
+      c.bezierCurveTo(34, 2, 12, 22, 50, 32);
+      c.moveTo(50, 32);
+      c.bezierCurveTo(66, 2, 88, 22, 50, 32);
+    });
+  },
+  wreath(ctx) {
+    hPath(ctx, HOLIDAY_GREEN, c => {
+      c.arc(50, 46, 38, 0, Math.PI * 2);
+      c.moveTo(68, 46);
+      c.arc(50, 46, 18, 0, Math.PI * 2, true);
+    });
+    for (let i = 0; i < 8; i++) {
+      const t = (i * Math.PI) / 4 + 0.4;
+      hDot(ctx, 50 + Math.cos(t) * 28, 46 + Math.sin(t) * 28, 3.8, HOLIDAY_RED);
+    }
+    hPath(ctx, HOLIDAY_RED, c => { c.moveTo(50, 84); c.lineTo(24, 72); c.lineTo(24, 96); c.closePath(); });
+    hPath(ctx, HOLIDAY_RED, c => { c.moveTo(50, 84); c.lineTo(76, 72); c.lineTo(76, 96); c.closePath(); });
+    hPath(ctx, HOLIDAY_RED, c => c.arc(50, 84, 7, 0, Math.PI * 2));
+  },
+  snowman(ctx) {
+    hPath(ctx, '#ffffff', c => c.arc(50, 72, 25, 0, Math.PI * 2));
+    hPath(ctx, '#ffffff', c => c.arc(50, 40, 18, 0, Math.PI * 2));
+    hPath(ctx, '#3b4a66', c => hRect(c, 38, 4, 24, 18, 2));
+    hPath(ctx, '#3b4a66', c => hRect(c, 31, 20, 38, 7, 3));
+    hDot(ctx, 43, 38, 2.6, HOLIDAY_INK);
+    hDot(ctx, 57, 38, 2.6, HOLIDAY_INK);
+    ctx.strokeStyle = HOLIDAY_RED;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(50, 42, 8, 0.15 * Math.PI, 0.85 * Math.PI);
+    ctx.stroke();
+    hDot(ctx, 50, 66, 4, HOLIDAY_RED);
+    hDot(ctx, 50, 80, 4, HOLIDAY_RED);
+  },
+};
+
+const holidaySprites = {};
+function holidaySprite(kind) {
+  if (holidaySprites[kind]) return holidaySprites[kind];
+  const px = 128;
+  const c = document.createElement('canvas');
+  c.width = c.height = px;
+  const ctx = c.getContext('2d');
+  ctx.scale(px / 100, px / 100);
+  ctx.strokeStyle = HOLIDAY_INK;
+  ctx.lineWidth = 5;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  HOLIDAY_ICONS[kind](ctx);
+  return (holidaySprites[kind] = c);
+}
+
+function fireHolidayFall() {
+  const canvas = document.getElementById('clConfetti');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  canvas.width  = window.innerWidth;
+  canvas.height = window.innerHeight;
+
+  const kinds = Object.keys(HOLIDAY_ICONS);
+  const items = Array.from({ length: 50 }, () => ({
+    sprite: holidaySprite(kinds[Math.floor(Math.random() * kinds.length)]),
+    x: Math.random() * canvas.width,
+    y: -40 - Math.random() * canvas.height * 0.35,
+    size: 44 + Math.random() * 30,
+    // px/sec: each item crosses the full screen in 4 to 6.5 seconds
+    vy: canvas.height / (4 + Math.random() * 2.5),
+    sway: 15 + Math.random() * 25,
+    phase: Math.random() * Math.PI * 2,
+    freq: 0.6 + Math.random() * 0.8,
+    // Gentle rocking rather than spinning, so icons stay recognisable
+    tilt: 0.15 + Math.random() * 0.3,
+  }));
+
+  // Runs until every item has left the bottom; the cap is only a safety net.
+  const maxDuration = 15000;
+  const start = performance.now();
+  let last = start;
+
+  if (confettiRaf) cancelAnimationFrame(confettiRaf);
+
+  function frame(now) {
+    try {
+      step(now);
+    } catch (e) {
+      console.warn('holiday animation frame failed', e);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      confettiRaf = null;
+    }
+  }
+
+  function step(now) {
+    const t = (now - start) / 1000;
+    const dt = Math.min((now - last) / 1000, 0.05);
+    last = now;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    let anyOnScreen = false;
+    items.forEach(it => {
+      it.y += it.vy * dt;
+      if (it.y < canvas.height + 60) anyOnScreen = true;
+      ctx.save();
+      ctx.translate(it.x + Math.sin(t * it.freq + it.phase) * it.sway, it.y);
+      ctx.rotate(Math.sin(t * it.freq * 1.3 + it.phase) * it.tilt);
+      ctx.drawImage(it.sprite, -it.size / 2, -it.size / 2, it.size, it.size);
+      ctx.restore();
+    });
+    if (now - start < maxDuration && anyOnScreen) {
+      confettiRaf = requestAnimationFrame(frame);
+    } else {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      confettiRaf = null;
+    }
+  }
+  confettiRaf = requestAnimationFrame(frame);
+}
+
 function fireConfetti() {
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (isHolidaySeason() && !reduceMotion) {
+    try { return fireHolidayFall(); } catch (e) { console.warn('holiday animation failed, using confetti', e); }
+  }
   const canvas = document.getElementById('clConfetti');
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
